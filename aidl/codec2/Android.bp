@@ -27,9 +27,12 @@ cc_binary {
 // legacy_default0 -> For devices that already have a c2@1.0 service in their vendor (QTI c2, Samsung hardware c2 etc.)
 // legacy_default -> For devices without a c2 service in their vendor
 //
-    vintf_fragments: select(soong_config_variable("samsungCodec2Vars", "c2_instance_type"), {
-        any @ fragment: ["samsung_media_c2_" + fragment + ".xml"],
-        default: ["samsung_media_c2_default.xml"],
+    vintf_fragments: select(soong_config_variable("samsungCodec2Vars", "uses_exynos_component_store"), {
+        true: [],
+        default: select(soong_config_variable("samsungCodec2Vars", "c2_instance_type"), {
+            any @ fragment: ["samsung_media_c2_" + fragment + ".xml"],
+            default: ["samsung_media_c2_default.xml"],
+        }),
     }),
 
     defaults: [
@@ -52,10 +55,19 @@ cc_binary {
     }) + select(soong_config_variable("samsungCodec2Vars", "uses_legacy_component_store"), {
         true: ["libcodec2_hidl@1.0"],
         default: [],
+    }) + select(soong_config_variable("samsungCodec2Vars", "uses_exynos_component_store"), {
+        true: [
+            "android.hardware.media.c2@1.2",
+            "libcodec2_hidl@1.2",
+        ],
+        default: [],
     }),
 
     cflags: select(soong_config_variable("samsungCodec2Vars", "uses_legacy_component_store"), {
         true: ["-DLEGACY_COMPONENT_STORE" ],
+        default: [],
+    }) + select(soong_config_variable("samsungCodec2Vars", "uses_exynos_component_store"), {
+        true: ["-DEXYNOS_COMPONENT_STORE"],
         default: [],
     }) + select(soong_config_variable("samsungCodec2Vars", "c2_instance_type"), {
         "legacy_default0": ["-DLEGACY_COMPONENT_STORE_DEFAULT0"],

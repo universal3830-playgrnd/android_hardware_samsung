@@ -22,9 +22,14 @@
 #include <minijail.h>
 
 // HIDL
-#ifdef LEGACY_COMPONENT_STORE
+#if defined(LEGACY_COMPONENT_STORE)
 #include <binder/ProcessState.h>
 #include <codec2/hidl/1.0/ComponentStore.h>
+#include <hidl/HidlTransportSupport.h>
+#elif defined(EXYNOS_COMPONENT_STORE)
+#include <dlfcn.h>
+#include <binder/ProcessState.h>
+#include <codec2/hidl/1.2/ComponentStore.h>
 #include <hidl/HidlTransportSupport.h>
 #endif
 
@@ -49,23 +54,51 @@ static constexpr char kExtSeccompPolicyPath[] =
 // contains alternating binder and hwbinder calls. (See b/35283480.)
 static constexpr int kThreadCount = 8;
 
-#ifndef LEGACY_COMPONENT_STORE
-extern "C" void RegisterSECCodecAidlServices();
-extern "C" void RegisterSECCodecHidlServices();
-#else
+#if defined(EXYNOS_COMPONENT_STORE)
+#elif defined(LEGACY_COMPONENT_STORE)
 namespace android {
 std::shared_ptr<C2ComponentStore> GetCodec2SecComponentStore();
 }
+#else
+extern "C" void RegisterSECCodecAidlServices();
+extern "C" void RegisterSECCodecHidlServices();
 #endif
 
 void runAidlService() {
-#ifndef LEGACY_COMPONENT_STORE
+#if !defined(LEGACY_COMPONENT_STORE) && !defined(EXYNOS_COMPONENT_STORE)
     RegisterSECCodecAidlServices();
 #endif
 }
 
 void runHidlService() {
-#ifdef LEGACY_COMPONENT_STORE
+#if defined(EXYNOS_COMPONENT_STORE)
+    using namespace ::android;
+
+    // Enable vndbinder to allow vendor-to-vendor binder calls.
+    ProcessState::initWithDriver("/dev/vndbinder");
+
+    ProcessState::self()->startThreadPool();
+    hardware::configureRpcThreadpool(kThreadCount, true /* callerWillJoin */);
+
+    void* handle = dlopen("libExynosC2ComponentStore.so", RTLD_NOW);
+    CHECK(handle != nullptr) << "Failed to dlopen libExynosC2ComponentStore.so: " << dlerror();
+    using GetStoreFn = std::shared_ptr<C2ComponentStore> (*)();
+    auto getStore = reinterpret_cast<GetStoreFn>(
+            dlsym(handle, "_ZN7android29GetCodec2ExynosComponentStoreEv"));
+    CHECK(getStore != nullptr) << "Failed to dlsym GetCodec2ExynosComponentStore: " << dlerror();
+
+    sp<hardware::media::c2::V1_2::utils::ComponentStore> store =
+            new hardware::media::c2::V1_2::utils::ComponentStore(getStore());
+#ifdef LEGACY_COMPONENT_STORE_DEFAULT0
+    constexpr char kInstance[] = "default0";
+#else
+    constexpr char kInstance[] = "default";
+#endif
+    CHECK_EQ(store->registerAsService(kInstance), OK)
+            << "Failed to register Samsung Codec2 store as " << kInstance;
+
+    hardware::joinRpcThreadpool();
+#elif defined(LEGACY_COMPONENT_STORE)
     using namespace ::android;
 
     // Enable vndbinder to allow vendor-to-vendor binder calls.
@@ -93,7 +126,9 @@ void runHidlService() {
 
 int main(int /* argc */, char** /* argv */) {
     const bool aidlEnabled = ::aidl::android::hardware::media::c2::utils::IsSelected();
-#ifdef LEGACY_COMPONENT_STORE
+#if defined(EXYNOS_COMPONENT_STORE)
+    LOG(DEBUG) << "android.software.media.c2@1.2-service.samsung starting...";
+#elif defined(LEGACY_COMPONENT_STORE)
     LOG(DEBUG) << "android.software.media.c2@1.0-service.samsung starting...";
 #else
     LOG(DEBUG) << "android.software.media.c2" << (aidlEnabled ? "-V1" : "@1.2")
